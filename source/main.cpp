@@ -2,6 +2,8 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include <format>
+#include <fstream>
+#include <sys/stat.h>
 
 #define TS_WIDTH  400
 #define TS_HEIGHT 240
@@ -15,7 +17,6 @@
 // const u32 fps_color = C2D_Color32(0xff, 0xff, 0xff, 0xFF);
 // const u32 hi_ui_color = C2D_Color32(0x10, 0xB0, 0xD0, 0xFF);
 // const u32 lo_ui_color = C2D_Color32(0x40, 0x60, 0x70, 0xFF);
-#define fps_color 0xFFFFFFFF
 #define hi_ui_color 0xFFD0B010
 #define lo_ui_color 0xFF706040
 
@@ -67,10 +68,13 @@ C2D_Text chk_label_text;
 C2D_TextBuf chk_label_buf = C2D_TextBufNew(20);
 
 // OPTIONS
+#define dark_fps 0xFFFFFFFF
 #define dark_clear  C2D_Color32(0x18, 0x18, 0x18, 0xFF)
 #define dark_cell   C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF)
+#define light_fps 0xFF000000
 #define light_clear C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF)
 #define light_cell  C2D_Color32(0x18, 0x18, 0x18, 0xFF)
+u32 fps_color = dark_fps;
 u32 clear_color = dark_clear;
 u32 cell_color  = dark_cell;
 bool showFPS    = false;
@@ -96,6 +100,86 @@ void _pause() {
 		u32 kDown = hidKeysDown();
 		if (kDown & KEY_START) break;
 	}
+}
+
+int saveFile(std::string fileContents, std::string fileName) {
+	struct stat st = {0};
+	if (stat("/3ds/GoL/", &st) == -1) {
+		mkdir("/3ds/GoL/", 0777);
+	}
+	std::string filePath = "/3ds/GoL/";
+	filePath.append(fileName);
+	std::cout << "Writing: " << filePath << std::endl;
+	std::ofstream myfile;
+	myfile.open(filePath, std::fstream::out | std::fstream::trunc);
+	if (!myfile.is_open()) {
+		return -1;
+	}
+	myfile << fileContents << std::endl;
+	myfile.close();
+	return 0;
+}
+
+int loadFile(std::string &fileContents, std::string fileName) {
+	struct stat st = {0};
+
+	if (stat("/3ds/GoL/", &st) == -1) {
+		mkdir("/3ds/GoL/", 0777);
+	}
+	std::string filePath = "/3ds/GoL/";
+	filePath.append(fileName);
+	FILE* file = fopen(filePath.c_str(), "r");
+	if (file == NULL) {
+		return -1;
+	}
+	int length = 0;
+	while (!feof(file)) {
+		fileContents.append(1, fgetc(file));
+		length++;
+	}
+	length--;
+	fileContents = fileContents.substr(0,length);
+	return 0;
+}
+
+bool storeSettings() {
+	std::string settings = "00";
+	settings[0] = showFPS ? '1' : '0';
+	settings[1] = darkMode ? '1' : '0';
+	int errcode = saveFile(settings, "settings");
+	if (errcode != 0) {
+		std::cout << "Failed to write file" << std::endl;
+		return false;
+	}
+	return true;
+}
+
+bool loadSettings() {
+	struct stat st = {0};
+	if (stat("/3ds/GoL/", &st) == -1) {
+		mkdir("/3ds/GoL/", 0777);
+	}
+	st = {0};
+	if (stat("/3ds/GoL/settings", &st) == -1) 
+		return storeSettings();
+
+	std::string settings;
+	int errcode = loadFile(settings, "settings");
+	if (errcode != 0) {
+		std::cout << "Failed to read file" << std::endl;
+		return false;
+	}
+	if (settings.length() < 2) {
+		std::cout << "Settings file improperly formatted" << std::endl;
+		return false;
+	}
+	showFPS  = settings[0] != '0';
+	darkMode = settings[1] != '0';
+	return true;
+}
+
+void exportScreenshot() {
+
 }
 
 bool cellInBounds(int x, int y) {
@@ -190,6 +274,9 @@ bool setupGraphics() {
 	lower_cell_img.tex = texture;
 	lower_cell_img.subtex = new Tex3DS_SubTexture({(u16)texwidth, (u16)texheight, 0.0f, 1.0f, 1.0f, 0.0f});
 
+	clear_color = darkMode ? dark_clear:light_clear;
+	cell_color  = darkMode ? dark_cell:light_cell;
+	fps_color  = darkMode ? dark_fps:light_fps;
 	C2D_PlainImageTint(&imagetint, cell_color, 1);
 
 	preload_swizzle();
@@ -200,10 +287,6 @@ bool setupGraphics() {
 			simulation_1[pos] = false;
 			simulation_2[pos] = false;
 			setPixel(x, y, false);
-			// if (x-160 == y || x-80 == y || x == y || y == TS_HEIGHT/2 || x == TS_WIDTH/2) {
-			// 	simulation_1[pos] = true;
-			// 	setPixel(x, y, true);
-			// }
 		}
 	}
 	return true;
@@ -254,17 +337,37 @@ void drawLine(touchPosition a, touchPosition b, bool alive) {
 #define checkSize 16
 #define uipad 6
 
-bool drawCheckbox(int x, int y, bool checked, const char* label, u32 color = fg_menu_color) {
+bool drawCheckbox(int x, int y, bool checked, const char* label) {
 	if (checked) {
-		C2D_DrawRectSolid(x, y, 1, checkSize, checkSize, color);
+		C2D_DrawRectSolid(x, y, 1, checkSize, checkSize, fg_menu_color);
 	} else {
-		outlineRect(x, y, checkSize, checkSize, 1, color);
+		outlineRect(x, y, checkSize, checkSize, 1, fg_menu_color);
 	}
 	C2D_TextBufClear(chk_label_buf);
 	C2D_TextParse(&chk_label_text, chk_label_buf, label);
 	C2D_TextOptimize(&chk_label_text);
 	C2D_DrawText(&chk_label_text, C2D_WithColor, x+checkSize+uipad, y-1, 1, 0.6f, 0.6f, fg_menu_color);
 	return prevtouch.px == 0 && (x < touch.px && touch.px < x+checkSize) && (y < touch.py && touch.py < y+checkSize);
+}
+
+bool drawButton(int x, int y, const char* label) {
+	C2D_TextBufClear(chk_label_buf);
+	C2D_TextParse(&chk_label_text, chk_label_buf, label);
+	C2D_TextOptimize(&chk_label_text);
+
+	float t_width, t_height;
+	C2D_TextGetDimensions(&chk_label_text, 0.6f, 0.6f, &t_width, &t_height);
+
+	bool active = (x < touch.px && touch.px < x+t_width+uipad*2) && (y < touch.py && touch.py < y+checkSize);
+
+	if (active) {
+		C2D_DrawRectSolid(x, y, 1, t_width+uipad*2+1, checkSize+1, fg_menu_color);
+		C2D_DrawText(&chk_label_text, C2D_WithColor, x+uipad, y-1, 1, 0.6f, 0.6f, bg_menu_color);
+	} else {
+		C2D_DrawText(&chk_label_text, C2D_WithColor, x+uipad, y-1, 1, 0.6f, 0.6f, fg_menu_color);
+		outlineRect(x, y, t_width+uipad*2, checkSize, 1, fg_menu_color);
+	}
+	return prevtouch.px == 0 && active;
 }
 
 void drawUI() {
@@ -295,17 +398,21 @@ void drawUI() {
 
 	if (menu) {
 		C2D_DrawRectSolid(10, 10, 0, BS_WIDTH-20, BS_HEIGHT-20, bg_menu_color);
-		if (drawCheckbox(20, 20, showFPS, "FPS Debug"))
+		if (drawCheckbox(20, 20, showFPS, "FPS Debug")) {
 			showFPS = !showFPS;
+			storeSettings();
+		}
 		if (drawCheckbox(20, 20 + checkSize + uipad, darkMode, "Dark Mode")) {
 			darkMode = !darkMode;
 			clear_color = darkMode ? dark_clear:light_clear;
 			cell_color  = darkMode ? dark_cell:light_cell;
+			fps_color  = darkMode ? dark_fps:light_fps;
 			C2D_PlainImageTint(&imagetint, cell_color, 1);
+			storeSettings();
 		}
-		
+		if (drawButton(20, 20 + (checkSize+uipad)*2, "Export Screenshot"))
+			exportScreenshot();
 	}
-
 	C3D_FrameEnd(0);
 }
 
@@ -360,6 +467,10 @@ void updateFPS() {
 }
 
 int main() {
+	if (!loadSettings()) {
+		holdForExit();
+		return -1;
+	}
 	if (!setupGraphics()) {
 		holdForExit();
 		return -1;
