@@ -47,6 +47,7 @@ touchPosition prevtouch;
 touchPosition touch;
 
 bool playing = false;
+bool menu = false;
 
 float fps = 0.0f;
 C2D_Text fpstext;
@@ -59,10 +60,21 @@ u32 swizzlestore[TS_WIDTH * TS_HEIGHT];
 bool simulation_1[SIMSIZE];
 bool simulation_2[SIMSIZE];
 
+// menu
+#define bg_menu_color 0xc0160505
+#define fg_menu_color 0xFFd8cdcd
+C2D_Text chk_label_text;
+C2D_TextBuf chk_label_buf = C2D_TextBufNew(20);
+
 // OPTIONS
-const u32 clear_color  = C2D_Color32(0x18, 0x18, 0x18, 0xFF);
-const u32 cell_color = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
-bool showFPS = true;
+#define dark_clear  C2D_Color32(0x18, 0x18, 0x18, 0xFF)
+#define dark_cell   C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF)
+#define light_clear C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF)
+#define light_cell  C2D_Color32(0x18, 0x18, 0x18, 0xFF)
+u32 clear_color = dark_clear;
+u32 cell_color  = dark_cell;
+bool showFPS    = false;
+bool darkMode   = true;
 
 void holdForExit() {
 	std::cout << "Press start to exit" << std::endl;
@@ -205,10 +217,10 @@ void cleanupGraphics() {
 }
 
 void outlineRect(float x, float y, float w, float h, float thickness, u32 color) {
-	C2D_DrawLine(x, y, color, x, y+h, color, thickness, 0);
-	C2D_DrawLine(x, y, color, x+w, y, color, thickness, 0);
-	C2D_DrawLine(x+w, y+h, color, x, y+h, color, thickness, 0);
-	C2D_DrawLine(x+w, y+h, color, x+w, y, color, thickness, 0);
+	C2D_DrawLine(x, y, color, x, y+h, color, thickness, 1);
+	C2D_DrawLine(x, y, color, x+w, y, color, thickness, 1);
+	C2D_DrawLine(x+w, y+h, color, x, y+h, color, thickness, 1);
+	C2D_DrawLine(x+w, y+h, color, x+w, y, color, thickness, 1);
 }
 
 void drawLine(touchPosition a, touchPosition b, bool alive) {
@@ -239,13 +251,29 @@ void drawLine(touchPosition a, touchPosition b, bool alive) {
 	}
 }
 
+#define checkSize 16
+#define uipad 6
+
+bool drawCheckbox(int x, int y, bool checked, const char* label, u32 color = fg_menu_color) {
+	if (checked) {
+		C2D_DrawRectSolid(x, y, 1, checkSize, checkSize, color);
+	} else {
+		outlineRect(x, y, checkSize, checkSize, 1, color);
+	}
+	C2D_TextBufClear(chk_label_buf);
+	C2D_TextParse(&chk_label_text, chk_label_buf, label);
+	C2D_TextOptimize(&chk_label_text);
+	C2D_DrawText(&chk_label_text, C2D_WithColor, x+checkSize+uipad, y-1, 1, 0.6f, 0.6f, fg_menu_color);
+	return prevtouch.px == 0 && (x < touch.px && touch.px < x+checkSize) && (y < touch.py && touch.py < y+checkSize);
+}
+
 void drawUI() {
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 	C2D_TargetClear(top, clear_color);
 	C2D_SceneBegin(top);
 	C2D_DrawImageAt(upper_cell_img, 0, 0, 0, &imagetint);
 
-	if (!playing)
+	if (!playing && !menu)
 		outlineRect(-pan_x-BS_WIDTH/scale/2, -pan_y-BS_HEIGHT/scale/2, BS_WIDTH/scale, BS_HEIGHT/scale, 1.2f, cursorMode ^ cursorSwap ? hi_ui_color : lo_ui_color);
 
 	if (showFPS) {
@@ -261,9 +289,23 @@ void drawUI() {
 	C2D_TargetClear(bottom, clear_color);
 	C2D_SceneBegin(bottom);
 	C2D_DrawImageAt(lower_cell_img, pan_x*scale+BS_WIDTH/2, pan_y*scale+BS_HEIGHT/2, 0, &imagetint, scale, scale);
-	if (touch.px + touch.py != 0) {
+	if (touch.px + touch.py != 0 && !menu) {
 		outlineRect(touch.px-5, touch.py-5, 10, 10, 1.2f, cursorMode ^ cursorSwap ? hi_ui_color : lo_ui_color);
 	}
+
+	if (menu) {
+		C2D_DrawRectSolid(10, 10, 0, BS_WIDTH-20, BS_HEIGHT-20, bg_menu_color);
+		if (drawCheckbox(20, 20, showFPS, "FPS Debug"))
+			showFPS = !showFPS;
+		if (drawCheckbox(20, 20 + checkSize + uipad, darkMode, "Dark Mode")) {
+			darkMode = !darkMode;
+			clear_color = darkMode ? dark_clear:light_clear;
+			cell_color  = darkMode ? dark_cell:light_cell;
+			C2D_PlainImageTint(&imagetint, cell_color, 1);
+		}
+		
+	}
+
 	C3D_FrameEnd(0);
 }
 
@@ -332,15 +374,22 @@ int main() {
 		if (kDown & KEY_START)
 			break; // break in order to return to hbmenu
 		
-		if (kDown & KEY_A) {
-			playing = !playing;
+		if (kDown & KEY_X) {
+			menu = !menu;
 		}
-		if (kDown & KEY_B) {
-			simulate();
-			playing = false;
+		if (!menu) {
+			if (kDown & KEY_A) {
+				playing = !playing;
+			}
+			if (kDown & KEY_B) {
+				simulate();
+				playing = false;
+			}
 		}
-		
-		if (playing) {
+		if (menu) {
+			prevtouch = touch;
+			hidTouchRead(&touch);
+		} else if (playing) {
 			simulate();
 		} else {
 			if (kDown & KEY_Y) {
